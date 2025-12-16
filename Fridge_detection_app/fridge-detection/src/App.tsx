@@ -1,0 +1,155 @@
+import { useEffect, useState } from 'react';
+import axios from 'axios';
+import './App.css';
+
+import type { FoodItem, ScanResponse } from './types';
+
+import { ImageUploader } from './components/ImageUploader';
+import { ImagePreview } from './components/ImagePreview';
+import { FoodList } from './components/FoodList';
+import { ExpectedFoodManager } from './components/ExpectedFoodManager';
+import { MissingFoodList } from './components/MissingFoodList';
+import { ReloadButton } from './components/ReloadButton';
+
+import { normalizeFoodName } from './normalizeFood';
+import { ExpirationList } from './components/ExpirationList';
+
+function App() {
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [foodItems, setFoodItems] = useState<FoodItem[]>([]);
+  const [missingFood, setMissingFood] = useState<string[]>([]);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [expiringFood, setExpiringFood] = useState<ExpiringFood[]>([]);
+
+  const [expectedFood, setExpectedFood] = useState<string[]>(() => {
+    const saved = localStorage.getItem("expectedFood");
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  /* ---------- EXPECTED FOOD ---------- */
+
+  const handleAddExpected = (newItem: string) => {
+    const normalized = normalizeFoodName(newItem);
+    if (!expectedFood.includes(normalized)) {
+      const updated = [...expectedFood, normalized];
+      setExpectedFood(updated);
+      localStorage.setItem("expectedFood", JSON.stringify(updated));
+    }
+  };
+
+  const handleRemoveExpected = (item: string) => {
+    const updated = expectedFood.filter(f => f !== item);
+    setExpectedFood(updated);
+    localStorage.setItem("expectedFood", JSON.stringify(updated));
+  };
+
+  /* ---------- IMAGE UPLOAD ---------- */
+
+  const handleFileSelect = (file: File) => {
+    setSelectedImage(URL.createObjectURL(file));
+    setSelectedFile(file);
+    processImage(file);
+  };
+
+  const processImage = async (file: File) => {
+    setLoading(true);
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("expected_items", JSON.stringify(expectedFood));
+
+    try {
+      const response = await axios.post<ScanResponse>(
+        "http://127.0.0.1:8000/scan-fridge",
+        formData
+      );
+      setFoodItems(response.data.food_found);
+    } catch (error) {
+      console.error(error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /* ---------- REAL-TIME MISSING FOOD ---------- */
+
+  useEffect(() => {
+    if (foodItems.length === 0) {
+      setMissingFood([]);
+      return;
+    }
+
+    const detectedNormalized = foodItems.map(food =>
+      normalizeFoodName(food.item)
+    );
+
+    const missing = expectedFood.filter(
+      item => !detectedNormalized.includes(item)
+    );
+
+    setMissingFood(missing);
+  }, [foodItems, expectedFood]);
+
+  const handleReloadClick = () => {
+    if (selectedFile) processImage(selectedFile);
+  };
+
+  const handleAddExpiration = (item: string, date: string) => {
+  if (!date) return;
+
+  setExpiringFood(prev => {
+    const updated = prev.filter(f => f.name !== item); // ⚠️ utiliser "name" ici
+    return [...updated, { name: item, expirationDate: date }]; // ⚠️ clé "name"
+  });
+};
+
+
+  /* ---------- UI ---------- */
+
+  return (
+    <div
+  style={{
+    display: "grid",
+    gridTemplateColumns: "1fr 2fr 1fr",
+    gap: "30px",
+    marginTop: "30px"
+  }}
+>
+  {/* 🟩 COLONNE GAUCHE */}
+  <div>
+    <ExpectedFoodManager
+      items={expectedFood}
+      onAdd={handleAddExpected}
+      onRemove={handleRemoveExpected}
+    />
+  </div>
+
+  {/* 🟦 COLONNE MILIEU */}
+  <div>
+    <ImageUploader onFileSelect={handleFileSelect} disabled={loading} />
+
+    <ImagePreview imageSrc={selectedImage} />
+
+    {loading && <p>🔍 Analyzing your fridge...</p>}
+
+    <ReloadButton onButtonClick={handleReloadClick} />
+
+    <FoodList
+      items={foodItems}
+      expectedFood={expectedFood}
+      onAddExpiration={handleAddExpiration}
+    />
+
+    <MissingFoodList items={missingFood} />
+  </div>
+
+  {/* 🟥 COLONNE DROITE */}
+  <div>
+    <ExpirationList items={expiringFood} />
+  </div>
+</div>
+
+  );
+}
+
+export default App;
